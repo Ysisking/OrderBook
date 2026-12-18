@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { Badge, Card, CardHeader, EmptyState, FullLoader, PageHeader, Select, StatCard } from '@/components/ui'
 import { ChartTooltip, RankBars, useSeries } from '@/components/charts'
+import IncomeControlChart from '@/components/IncomeControlChart'
 import { COMPLAINTS, STATUS_COLORS } from '@/lib/constants'
 import {
   completedIn,
@@ -95,16 +96,14 @@ export default function Dashboard() {
       {/* Tren 12 bulan: dua grafik terpisah (bukan sumbu ganda) */}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Penghasilan per bulan" subtitle="12 bulan terakhir · order selesai" />
-          <ChartBox empty={!d.trend.some((r) => r.income)}>
-            <BarChart data={d.trend} margin={{ right: 8 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="label" tickLine={false} axisLine={false} interval="preserveStartEnd" />
-              <YAxis tickFormatter={formatCompactRp} tickLine={false} axisLine={false} width={64} />
-              <Tooltip content={<ChartTooltip formatter={(v) => formatRupiah(v)} />} />
-              <Bar dataKey="income" name="Penghasilan" fill={colors[0]} radius={[4, 4, 0, 0]} maxBarSize={28} />
-            </BarChart>
-          </ChartBox>
+          <CardHeader title="Penghasilan per bulan" subtitle="Peta kendali penghasilan · 12 bulan terakhir" />
+          {d.trend.some((r) => r.income) ? (
+            <IncomeControlChart orders={orders} variant="monthly" />
+          ) : (
+            <div className="px-2 pb-6 pt-4">
+              <EmptyState title="Belum ada penghasilan" description="Grafik terisi otomatis saat order ditandai Sudah Selesai." />
+            </div>
+          )}
         </Card>
         <Card>
           <CardHeader title="Order diselesaikan per bulan" subtitle="12 bulan terakhir" />

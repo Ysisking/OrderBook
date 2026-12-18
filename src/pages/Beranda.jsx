@@ -8,7 +8,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, FullLoader, StatCard, Tabs
 import { DeadlineBadge, StatusBadge } from '@/components/orderBits'
 import { ChartTooltip, Legend, useSeries } from '@/components/charts'
 import { useUI } from '@/context/UIContext'
-import DailyIncomeChart from '@/components/DailyIncomeChart'
+import IncomeControlChart from '@/components/IncomeControlChart'
 import { ORDER_STATUSES, ACTIVE_STATUSES } from '@/lib/constants'
 import {
   completedIn,
@@ -184,7 +184,7 @@ export default function Beranda() {
         <Card className="lg:col-span-2">
           <CardHeader title="Pendapatan harian" subtitle={`Peta kendali pendapatan per hari · ${formatMonth(new Date())}`} />
           {orders.some(isDone) ? (
-            <DailyIncomeChart orders={orders} />
+            <IncomeControlChart orders={orders} variant="daily" />
           ) : (
             <div className="px-2 pb-6 pt-4">
               <EmptyState title="Belum ada pendapatan" description="Grafik terisi otomatis saat order ditandai Sudah Selesai." />

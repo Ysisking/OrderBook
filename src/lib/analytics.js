@@ -178,18 +178,15 @@ export function dailySeries(orders, period = monthKey()) {
  * Data dasar (baseline) = pendapatan per hari selama `window` hari LENGKAP terakhir (tidak termasuk
  * hari ini yang masih berjalan), dimulai paling awal dari hari pertama ada data order.
  *   GT  = rata-rata x̄
- *   MR̄  = rata-rata |x_i − x_(i−1)|
- *   σ̂   = MR̄ / d2, d2 = 1,128 (n = 2)
+ *   MR̃  = median |x_i − x_(i−1)|      (median rentang bergerak)
+ *   σ̂   = MR̃ / 0,954                (cadangan bila MR̃ = 0: MR̄ / 1,128)
  *   BKA = x̄ + 3σ̂ ;  BKB = max(0, x̄ − 3σ̂)
  * Batas direvisi: hari yang keluar batas dikeluarkan dari data dasar lalu batas dihitung ulang,
  * supaya satu-dua hari ekstrem tidak melebarkan batas dan menyembunyikan hari ekstrem lain.
  * Nilai di atas BKA = jauh lebih tinggi dari biasanya, di bawah BKB = jauh lebih rendah.
  */
 export function controlLimits(orders, { today = dateKey(), window = 30, minPoints = 7 } = {}) {
-  const firstDay = orders.reduce((min, o) => {
-    const d = [orderDateOf(o), doneDateOf(o)].filter(Boolean).sort()[0]
-    return d && (!min || d < min) ? d : min
-  }, null)
+  const firstDay = firstDataDay(orders)
   if (!firstDay) return { ok: false, reason: 'Belum ada data order.' }
   const end = addDays(toDate(today), -1)
   let start = addDays(end, -(window - 1))
@@ -197,27 +194,68 @@ export function controlLimits(orders, { today = dateKey(), window = 30, minPoint
   if (start > end) return { ok: false, reason: 'Butuh minimal 1 hari penuh data sebelum hari ini.' }
   const days = eachDayOfInterval({ start, end })
   const values = days.map((d) => sumPrice(completedOn(orders, dateKey(d))))
-  const n = values.length
-  if (n < minPoints) return { ok: false, n, reason: `Batas kendali butuh minimal ${minPoints} hari data (baru ${n} hari).` }
+  return { ...imrLimits(values, { minPoints, unit: 'hari' }), from: dateKey(start), to: dateKey(end), unit: 'hari' }
+}
 
-  // Batas kendali revisi (praktik SPC Fase I): titik di luar batas dianggap punya penyebab khusus,
-  // dikeluarkan dari data dasar, lalu batas dihitung ulang — maksimal 5 putaran, sisa data ≥ minPoints.
+/**
+ * Peta kendali I-MR untuk pendapatan BULANAN: data dasar = `window` bulan penuh terakhir
+ * (bulan berjalan tidak ikut), dimulai paling awal dari bulan pertama ada data order.
+ */
+export function monthlyControlLimits(orders, { today = dateKey(), window = 12, minPoints = 5 } = {}) {
+  const firstDay = firstDataDay(orders)
+  if (!firstDay) return { ok: false, reason: 'Belum ada data order.' }
+  const endM = addMonths(startOfMonth(toDate(today)), -1)
+  let startM = addMonths(endM, -(window - 1))
+  const firstM = startOfMonth(toDate(firstDay))
+  if (firstM > startM) startM = firstM
+  if (startM > endM) return { ok: false, n: 0, reason: `Batas kendali bulanan butuh minimal ${minPoints} bulan penuh data (belum ada bulan yang selesai).` }
+  const keys = []
+  for (let m = startM; m <= endM; m = addMonths(m, 1)) keys.push(monthKey(m))
+  const values = keys.map((k) => sumPrice(completedIn(orders, k)))
+  return { ...imrLimits(values, { minPoints, unit: 'bulan' }), from: keys[0], to: keys[keys.length - 1], unit: 'bulan' }
+}
+
+/** Hari pertama ada data (tanggal transaksi atau tanggal selesai paling awal). */
+function firstDataDay(orders) {
+  return orders.reduce((min, o) => {
+    const d = [orderDateOf(o), doneDateOf(o)].filter(Boolean).sort()[0]
+    return d && (!min || d < min) ? d : min
+  }, null)
+}
+
+/**
+ * Inti perhitungan I-MR (murni). Batas kendali revisi (praktik SPC Fase I): titik di luar batas
+ * dianggap punya penyebab khusus, dikeluarkan dari data dasar, lalu batas dihitung ulang —
+ * maksimal 5 putaran, sisa data ≥ minPoints.
+ */
+export function imrLimits(values, { minPoints = 7, unit = 'hari' } = {}) {
+  const n = values.length
+  if (n < minPoints) return { ok: false, n, reason: `Batas kendali butuh minimal ${minPoints} ${unit} penuh data (baru ${n} ${unit}).` }
+  // σ̂ dari MEDIAN rentang bergerak (Wheeler): σ̂ = MR̃ / 0,954. Median tidak ikut membengkak oleh
+  // satu-dua lonjakan, sehingga hari/bulan ekstrem tetap tertangkap meski datanya sedikit.
+  // Bila median 0 (mis. banyak nilai kembar berurutan), pakai rata-rata rentang bergerak: σ̂ = MR̄ / 1,128.
   const stats = (xs) => {
     const mean = xs.reduce((a, b) => a + b, 0) / xs.length
     const mrs = xs.slice(1).map((v, i) => Math.abs(v - xs[i]))
     const mrBar = mrs.reduce((a, b) => a + b, 0) / mrs.length
-    const sigma = mrBar / 1.128
-    return { mean, mrBar, sigma, ucl: mean + 3 * sigma, rawLcl: mean - 3 * sigma }
+    const sorted = [...mrs].sort((a, b) => a - b)
+    const mid = sorted.length >> 1
+    const mrMedian = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    const useMedian = mrMedian > 0
+    const sigma = useMedian ? mrMedian / 0.954 : mrBar / 1.128
+    return { mean, mrBar, mrMedian, method: useMedian ? 'median' : 'mean', sigma, ucl: mean + 3 * sigma, rawLcl: mean - 3 * sigma }
   }
   let kept = values
   let st = stats(kept)
   for (let round = 0; round < 5 && st.sigma > 0; round++) {
     const next = kept.filter((v) => v <= st.ucl && v >= st.rawLcl)
     if (next.length === kept.length || next.length < minPoints) break
+    const nextSt = stats(next)
+    if (!(nextSt.sigma > 0)) break // revisi yang menghapus seluruh variasi tidak dipakai
     kept = next
-    st = stats(kept)
+    st = nextSt
   }
-  if (!(st.sigma > 0)) return { ok: false, n, mean: st.mean, reason: 'Pendapatan harian belum bervariasi, batas kendali belum bisa dihitung.' }
+  if (!(st.sigma > 0)) return { ok: false, n, mean: st.mean, reason: `Pendapatan per ${unit} belum bervariasi, batas kendali belum bisa dihitung.` }
   return {
     ok: true,
     n,
@@ -225,12 +263,12 @@ export function controlLimits(orders, { today = dateKey(), window = 30, minPoint
     excluded: n - kept.length,
     mean: st.mean,
     mrBar: st.mrBar,
+    mrMedian: st.mrMedian,
+    method: st.method,
     sigma: st.sigma,
     ucl: st.ucl,
     lcl: Math.max(0, st.rawLcl),
     lclClipped: st.rawLcl <= 0,
-    from: dateKey(start),
-    to: dateKey(end),
   }
 }
 

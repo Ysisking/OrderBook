@@ -3,8 +3,8 @@ import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, Responsiv
 import { ArrowDownRight, ArrowUpRight, Info } from 'lucide-react'
 import { useSeries } from './charts'
 import { clsx } from './ui'
-import { controlLimits, controlZone, dailySeries } from '@/lib/analytics'
-import { dateKey, formatCompactRp, formatDate, formatRupiah, monthKey } from '@/lib/format'
+import { controlLimits, controlZone, dailySeries, monthlyControlLimits, monthlySeries } from '@/lib/analytics'
+import { dateKey, formatCompactRp, formatDate, formatMonth, formatRupiah, monthKey } from '@/lib/format'
 
 // Warna status (bukan warna seri): hijau = jauh di atas rata-rata, merah = jauh di bawah.
 const ZONE = {
@@ -21,7 +21,7 @@ function Dot({ cx, cy, payload, line, surface }) {
   return <circle cx={cx} cy={cy} r={r} fill={fill} stroke={surface} strokeWidth={2} />
 }
 
-function TooltipCard({ active, payload, limits }) {
+function TooltipCard({ active, payload, limits, monthly }) {
   if (!active || !payload?.length) return null
   const p = payload[0].payload
   const z = ZONE[p.zone]
@@ -29,8 +29,8 @@ function TooltipCard({ active, payload, limits }) {
   return (
     <div className="rounded-lg border border-line bg-white px-3 py-2 text-xs shadow-pop dark:border-white/10 dark:bg-surface-raised">
       <p className="mb-1 font-bold">
-        {formatDate(p.key, 'EEEE, d MMM')}
-        {p.running && <span className="faint font-normal"> · hari ini (berjalan)</span>}
+        {monthly ? formatMonth(p.key + '-01') : formatDate(p.key, 'EEEE, d MMM')}
+        {p.running && <span className="faint font-normal"> · {monthly ? 'bulan ini' : 'hari ini'} (berjalan)</span>}
       </p>
       <p className="num text-sm font-bold">{formatRupiah(p.income)}</p>
       <p className="muted">{p.completed} order selesai</p>
@@ -50,27 +50,32 @@ function TooltipCard({ active, payload, limits }) {
 }
 
 /**
- * Pendapatan harian bulan berjalan sebagai peta kendali I-MR.
- * Batas dihitung dari 30 hari penuh terakhir (lihat controlLimits di lib/analytics.js).
+ * Pendapatan sebagai peta kendali I-MR.
+ *  - variant "daily"  : hari-hari bulan berjalan; batas dari 30 hari penuh terakhir.
+ *  - variant "monthly": 12 bulan terakhir; batas dari 12 bulan penuh terakhir (min. 5 bulan).
+ * Periode yang masih berjalan (hari/bulan ini) tidak pernah ditandai "di bawah batas".
+ * Rumus ada di controlLimits / monthlyControlLimits (lib/analytics.js).
  */
-export default function DailyIncomeChart({ orders }) {
+export default function IncomeControlChart({ orders, variant = 'daily' }) {
   const { colors, dark, surface } = useSeries()
   const line = colors[0]
-  const today = dateKey()
+  const monthly = variant === 'monthly'
+  const current = monthly ? monthKey() : dateKey()
+  const unit = monthly ? 'bulan' : 'hari'
 
   const { data, limits, out } = useMemo(() => {
-    const limits = controlLimits(orders)
-    const data = dailySeries(orders, monthKey()).map((d) => ({
-      ...d,
-      running: d.key === today,
-      zone: d.key === today && controlZone(d.income, limits) === 'below' ? 'within' : controlZone(d.income, limits),
-    }))
+    const limits = monthly ? monthlyControlLimits(orders) : controlLimits(orders)
+    const rows = monthly ? monthlySeries(orders, 12) : dailySeries(orders, monthKey())
+    const data = rows.map((d) => {
+      const z = controlZone(d.income, limits)
+      return { ...d, running: d.key === current, zone: d.key === current && z === 'below' ? 'within' : z }
+    })
     return {
       data,
       limits,
       out: { above: data.filter((d) => d.zone === 'above'), below: data.filter((d) => d.zone === 'below') },
     }
-  }, [orders, today])
+  }, [orders, current, monthly])
 
   const max = Math.max(...data.map((d) => d.income), limits.ok ? limits.ucl : 0)
   const ref = dark ? '#9a9993' : '#8a8984'
@@ -94,7 +99,7 @@ export default function DailyIncomeChart({ orders }) {
                 {!limits.lclClipped && <ReferenceLine y={limits.lcl} stroke="#d03b3b" strokeDasharray="5 4" label={lineLabel('BKB', ref)} />}
               </>
             )}
-            <Tooltip cursor={{ stroke: ref, strokeDasharray: '3 3' }} content={(p) => <TooltipCard {...p} limits={limits} />} />
+            <Tooltip cursor={{ stroke: ref, strokeDasharray: '3 3' }} content={(p) => <TooltipCard {...p} limits={limits} monthly={monthly} />} />
             <Line
               type="linear"
               dataKey="income"
@@ -113,32 +118,36 @@ export default function DailyIncomeChart({ orders }) {
           <>
             <div className="grid grid-cols-3 gap-2">
               <Stat label="Batas atas (BKA)" value={formatRupiah(limits.ucl)} color="#0ca30c" />
-              <Stat label="Rata-rata harian" value={formatRupiah(limits.mean)} />
+              <Stat label={monthly ? 'Rata-rata bulanan' : 'Rata-rata harian'} value={formatRupiah(limits.mean)} />
               <Stat label="Batas bawah (BKB)" value={formatRupiah(limits.lcl)} color="#d03b3b" />
             </div>
             <p className="muted flex flex-wrap gap-x-4 gap-y-1">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#0ca30c]" /> Di atas BKA: <b className="num text-ink dark:text-white">{out.above.length} hari</b>
+                <span className="h-2.5 w-2.5 rounded-full bg-[#0ca30c]" /> Di atas BKA: <b className="num text-ink dark:text-white">{out.above.length} {unit}</b>
                 {out.above.length > 0 && <span className="faint">({out.above.map((d) => d.label).join(', ')})</span>}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#d03b3b]" /> Di bawah BKB: <b className="num text-ink dark:text-white">{out.below.length} hari</b>
+                <span className="h-2.5 w-2.5 rounded-full bg-[#d03b3b]" /> Di bawah BKB: <b className="num text-ink dark:text-white">{out.below.length} {unit}</b>
                 {out.below.length > 0 && <span className="faint">({out.below.map((d) => d.label).join(', ')})</span>}
               </span>
             </p>
             <p className="faint flex gap-1.5">
               <Info className="mt-px h-3.5 w-3.5 shrink-0" />
               <span>
-                Peta kendali I-MR dari {limits.n} hari penuh ({formatDate(limits.from, 'd MMM')}–{formatDate(limits.to, 'd MMM')}): batas = rata-rata ± 3σ, σ = MR̄/1,128
-                {limits.excluded > 0 && `; direvisi tanpa ${limits.excluded} hari ekstrem supaya tidak melebarkan batas`}. Titik di dalam pita = wajar.
-                {limits.lclClipped && ' BKB terhitung negatif sehingga dibulatkan ke Rp 0: variasi harian besar, jadi hari tanpa pendapatan masih tergolong wajar.'}
+                Peta kendali I-MR dari {limits.n} {unit} penuh (
+                {monthly ? `${formatMonth(limits.from + '-01')}–${formatMonth(limits.to + '-01')}` : `${formatDate(limits.from, 'd MMM')}–${formatDate(limits.to, 'd MMM')}`}): batas =
+                rata-rata ± 3σ, {limits.method === 'median' ? 'σ = median rentang bergerak ÷ 0,954' : 'σ = rata-rata rentang bergerak ÷ 1,128'}
+                {limits.excluded > 0 && `; direvisi tanpa ${limits.excluded} ${unit} ekstrem supaya tidak melebarkan batas`}. Titik di dalam pita = wajar.
+                {limits.lclClipped && ` BKB terhitung negatif sehingga dibulatkan ke Rp 0: variasi per ${unit} besar, jadi ${unit} yang sepi masih tergolong wajar.`}
               </span>
             </p>
           </>
         ) : (
           <p className="faint flex gap-1.5">
             <Info className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span>Garis batas atas/bawah akan muncul otomatis. {limits.reason}</span>
+            <span>
+              Garis batas atas/bawah muncul otomatis setelah datanya cukup. {limits.reason}
+            </span>
           </p>
         )}
       </div>
