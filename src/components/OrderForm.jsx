@@ -13,6 +13,7 @@ const empty = (levels) => ({
   phone: '',
   task_name: '',
   order_date: dateKey(),
+  done_date: dateKey(),
   deadline: dateKey(new Date(Date.now() + 3 * 86400000)),
   payment_status: 'dp',
   payment_note: '',
@@ -40,6 +41,7 @@ export default function OrderForm({ open, onClose, order, defaults }) {
             phone: order.phone ?? '',
             task_name: order.task_name ?? '',
             order_date: order.order_date || dateKey(order.created_at),
+            done_date: order.done_date || (order.completed_at ? dateKey(order.completed_at) : dateKey()),
             deadline: order.deadline,
             payment_status: order.payment_status,
             payment_note: order.payment_note ?? '',
@@ -94,6 +96,11 @@ export default function OrderForm({ open, onClose, order, defaults }) {
     if (!v.task_name.trim()) e.task_name = 'Wajib diisi'
     if (!v.order_date) e.order_date = 'Pilih tanggal'
     else if (v.order_date > dateKey()) e.order_date = 'Tidak boleh setelah hari ini'
+    if (v.status === 'selesai') {
+      if (!v.done_date) e.done_date = 'Pilih tanggal'
+      else if (v.done_date > dateKey()) e.done_date = 'Tidak boleh setelah hari ini'
+      else if (v.order_date && v.done_date < v.order_date) e.done_date = `Tidak boleh sebelum ${L.order_date.toLowerCase()}`
+    }
     if (!v.deadline) e.deadline = 'Pilih tanggal'
     else if (v.order_date && v.deadline < v.order_date) e.deadline = `Tidak boleh sebelum ${L.order_date.toLowerCase()}`
     if (v.payment_status === 'lainnya' && !v.payment_note.trim()) e.payment_note = 'Jelaskan status pembayaran'
@@ -118,6 +125,8 @@ export default function OrderForm({ open, onClose, order, defaults }) {
         payment_note: v.payment_status === 'lainnya' ? v.payment_note.trim() : '',
         price: Number(v.price),
       }
+      // Tanggal selesai hanya dikirim untuk order Sudah Selesai (database mengosongkannya bila status lain)
+      if (v.status !== 'selesai') delete payload.done_date
       const saved = await saveOrder(payload, order?.id)
       toast.success(
         order ? `${saved.order_no} diperbarui` : `${saved.order_no} ditambahkan`,
@@ -237,6 +246,11 @@ export default function OrderForm({ open, onClose, order, defaults }) {
           <Field label="Status Order" required hint={v.status === 'selesai' ? 'Order langsung masuk Riwayat setelah disimpan.' : undefined}>
             <Select options={ORDER_STATUSES} value={v.status} onChange={set('status')} />
           </Field>
+          {v.status === 'selesai' && (
+            <Field label="Tanggal Selesai" required error={errors.done_date} hint="Pendapatan & MoneyOut dicatat di tanggal ini. Ubah bila mencatat order lama.">
+              <Input type="date" value={v.done_date} onChange={set('done_date')} />
+            </Field>
+          )}
         </Section>
       </form>
     </Modal>

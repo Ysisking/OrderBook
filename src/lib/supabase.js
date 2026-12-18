@@ -34,6 +34,7 @@ export async function fetchAll(table, { select = '*', order = 'created_at', asce
 export function errorMessage(error) {
   if (!error) return ''
   const msg = error.message || String(error)
+  if (msg.includes('DONE_DATE_FUTURE')) return 'Tanggal selesai tidak boleh setelah hari ini.'
   if (msg.includes('RESTORE_EXPIRED')) {
     return 'Order ini sudah melewati batas waktu pemulihan. Ubah aturan di Pengaturan > Set Up jika perlu.'
   }

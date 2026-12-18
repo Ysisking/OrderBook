@@ -7,7 +7,7 @@ import { useData } from '@/context/DataContext'
 import { useUI } from '@/context/UIContext'
 import { Badge, Card, EmptyState, FullLoader, Input, PageHeader, Select, StatCard, useConfirm } from '@/components/ui'
 import { PaymentBadge, levelLabel } from '@/components/orderBits'
-import { isDone, orderDateOf, restoreInfo, sumPrice } from '@/lib/analytics'
+import { doneDateOf, isDone, orderDateOf, restoreInfo, sumPrice } from '@/lib/analytics'
 import { formatDate, formatDateTime, formatMonth, formatRupiah, monthKey, prettyPhone } from '@/lib/format'
 import { errorMessage } from '@/lib/supabase'
 
@@ -22,17 +22,17 @@ export default function Riwayat() {
   const [limit, setLimit] = useState(40)
 
   const done = useMemo(
-    () => orders.filter(isDone).sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at))),
+    () => orders.filter(isDone).sort((a, b) => `${doneDateOf(b)}${b.completed_at}`.localeCompare(`${doneDateOf(a)}${a.completed_at}`)),
     [orders],
   )
   const months = useMemo(
-    () => [...new Set(done.map((o) => monthKey(o.completed_at)))].map((m) => ({ value: m, label: formatMonth(m + '-01') })),
+    () => [...new Set(done.map((o) => doneDateOf(o).slice(0, 7)))].map((m) => ({ value: m, label: formatMonth(m + '-01') })),
     [done],
   )
   const list = useMemo(() => {
     const n = q.trim().toLowerCase()
     return done
-      .filter((o) => !month || monthKey(o.completed_at) === month)
+      .filter((o) => !month || doneDateOf(o).slice(0, 7) === month)
       .filter((o) => !n || [o.task_name, o.customer_name, o.region, o.order_no, o.phone].some((f) => f?.toLowerCase().includes(n)))
   }, [done, q, month])
 
@@ -131,7 +131,7 @@ export default function Riwayat() {
                   <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                     <div className="text-left sm:text-right">
                       <p className="num font-extrabold">{formatRupiah(o.price)}</p>
-                      <p className="faint text-[11px]">Selesai {formatDateTime(o.completed_at)}</p>
+                      <p className="faint text-[11px]">Selesai {formatDate(doneDateOf(o), 'd MMM yyyy')}</p>
                     </div>
                     <PaymentBadge order={o} />
                     {info.allowed ? (

@@ -30,7 +30,7 @@ export function MoneyOutProvider({ children }) {
   const signature = useMemo(() => {
     const done = orders
       .filter((o) => o.status === 'selesai')
-      .map((o) => `${o.id}|${o.completed_at}|${o.price}|${o.task_name}`)
+      .map((o) => `${o.id}|${o.completed_at}|${o.done_date}|${o.price}|${o.task_name}`)
       .sort()
       .join(';')
     return `${cfg.linked}|${cfg.mode}|${cfg.category}|${cfg.wallet_id}|${cfg.since}::${done}`

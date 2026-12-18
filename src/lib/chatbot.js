@@ -8,7 +8,7 @@
 //   rowsTitle?: string, quote?: {text, by}, note?: string, verdict?: {text, tone} }
 // =====================================================================
 import { addMonths, differenceInCalendarDays, endOfMonth, getDate, getDaysInMonth } from 'date-fns'
-import { completedIn, isActive, pctChange, sumPrice, testimonialsIn, deadlineState } from './analytics'
+import { completedIn, doneDateOf, isActive, pctChange, sumPrice, testimonialsIn, deadlineState } from './analytics'
 import { formatDate, formatMonth, formatRupiah, monthKey, toDate } from './format'
 
 export const QUESTIONS = [
@@ -28,7 +28,7 @@ const isCurrent = (period) => period === monthKey()
 /** Hari-ke berapa (tanggal lokal) order diselesaikan relatif terhadap deadline. +n = n hari sebelum deadline. */
 export const leadDays = (o) => {
   const dl = toDate(o.deadline)
-  const done = toDate(o.completed_at)
+  const done = toDate(doneDateOf(o))
   return dl && done ? differenceInCalendarDays(dl, done) : null
 }
 
@@ -84,7 +84,7 @@ export function answerKinerja({ orders, period, settings, L }) {
       { label: 'Tepat di hari deadline', value: `${onDay.length} order`, pct: pOnDay, sub: fmtPct(pOnDay), tone: 'neutral' },
       { label: 'Terlambat', value: `${late.length} order`, pct: pLate, sub: fmtPct(pLate), tone: 'bad' },
     ],
-    note: 'Tanggal selesai = saat status diubah menjadi "Sudah Selesai". Penilaian memakai ambang aturan (≥80% H-1 tanpa keterlambatan = sangat baik).',
+    note: 'Tanggal selesai = Tanggal Selesai yang diisi di form, atau saat status diubah menjadi "Sudah Selesai". Penilaian memakai ambang aturan (≥80% H-1 tanpa keterlambatan = sangat baik).',
   }
 }
 
@@ -201,7 +201,7 @@ export function weeklyIncome(orders, period, today = new Date()) {
     const to = Math.min(from + 6, last)
     if (current && from > todayDay) break
     const list = done.filter((o) => {
-      const d = getDate(toDate(o.completed_at))
+      const d = getDate(toDate(doneDateOf(o)))
       return d >= from && d <= to
     })
     weeks.push({
@@ -265,7 +265,7 @@ export function answerKenaikan({ orders, period }) {
     const prevStart = toDate(prevPeriod(period) + '-01')
     const cap = Math.min(day, getDate(endOfMonth(prevStart)))
     const prevSame = sumPrice(
-      completedIn(orders, prevPeriod(period)).filter((o) => getDate(toDate(o.completed_at)) <= cap),
+      completedIn(orders, prevPeriod(period)).filter((o) => getDate(toDate(doneDateOf(o))) <= cap),
     )
     const ch = pctChange(total, prevSame)
     lines.push(`Total tanggal 1–${day} ${mon}: ${formatRupiah(total)}, ${fmtChange(ch)} dibanding periode yang sama bulan lalu (${formatRupiah(prevSame)}).`)

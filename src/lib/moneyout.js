@@ -17,6 +17,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { endOfMonth, isSameMonth } from 'date-fns'
 import { dateKey, formatMonth, toDate } from './format'
+import { doneDateOf } from './analytics'
 
 const MO_URL = import.meta.env.VITE_MONEYOUT_URL || 'https://nrzvlugmkztqfqlnpxok.supabase.co'
 // Kunci anon MoneyOut memang publik (sudah terkirim ke browser di web MoneyOut); data dijaga RLS.
@@ -121,7 +122,7 @@ export async function moAccount() {
 }
 
 // ---------------------------------------------------------------- Rekonsiliasi
-const completedDate = (o) => dateKey(toDate(o.completed_at))
+const completedDate = (o) => doneDateOf(o)
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 /** Baris pemasukan yang SEHARUSNYA ada di MoneyOut, dari order OrderBook. */

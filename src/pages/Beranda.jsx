@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, BellRing, CheckCircle2, ClipboardList, Loader, Plus, Star, TrendingUp, Wallet } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
@@ -8,6 +8,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, FullLoader, StatCard, Tabs
 import { DeadlineBadge, StatusBadge } from '@/components/orderBits'
 import { ChartTooltip, Legend, useSeries } from '@/components/charts'
 import { useUI } from '@/context/UIContext'
+import DailyIncomeChart from '@/components/DailyIncomeChart'
 import { ORDER_STATUSES, ACTIVE_STATUSES } from '@/lib/constants'
 import {
   completedIn,
@@ -16,6 +17,7 @@ import {
   createdOn,
   dailySeries,
   deadlineState,
+  doneDateOf,
   isActive,
   isDone,
   pctChange,
@@ -84,8 +86,8 @@ export default function Beranda() {
       overdue: urgent.filter((o) => deadlineState(o, warn) === 'overdue').length,
       progress: active.filter((o) => o.status === 'on_progress').sort((a, b) => a.deadline.localeCompare(b.deadline)),
       recentDone: orders
-        .filter((o) => isDone(o) && toDate(o.completed_at)?.getTime() >= weekAgo)
-        .sort((a, b) => b.completed_at.localeCompare(a.completed_at)),
+        .filter((o) => isDone(o) && toDate(doneDateOf(o))?.getTime() >= weekAgo - 86400000)
+        .sort((a, b) => `${doneDateOf(b)}${b.completed_at}`.localeCompare(`${doneDateOf(a)}${a.completed_at}`)),
       daily: dailySeries(orders, thisMonth),
       statusDist: ACTIVE_STATUSES.map((s, i) => ({
         name: ORDER_STATUSES.find((x) => x.value === s).label,
@@ -180,35 +182,14 @@ export default function Beranda() {
 
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader title="Pendapatan harian" subtitle={`Order selesai per hari · ${formatMonth(new Date())}`} />
-          <div className="h-64 px-2 pb-3 pt-4">
-            {m.incomeMonth === 0 ? (
-              <EmptyState title="Belum ada pendapatan bulan ini" description="Grafik terisi otomatis saat order ditandai Sudah Selesai." />
-            ) : (
-              <ResponsiveContainer>
-                <BarChart data={m.daily} margin={{ left: 0, right: 8 }}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={8} />
-                  <YAxis tickFormatter={formatCompactRp} tickLine={false} axisLine={false} width={64} />
-                  <Tooltip
-                    content={({ active, payload, label }) => (
-                      <ChartTooltip
-                        active={active}
-                        label={label}
-                        labelFormatter={(_, p) => formatDate(p?.[0]?.payload.key, 'EEEE, d MMM')}
-                        payload={payload?.length ? [
-                          { ...payload[0], name: 'Pendapatan' },
-                          { name: 'Order selesai', value: payload[0].payload.completed, color: 'transparent', dataKey: 'c' },
-                        ] : []}
-                        formatter={(v, n) => (n === 'Pendapatan' ? formatRupiah(v) : v)}
-                      />
-                    )}
-                  />
-                  <Bar dataKey="income" fill={colors[0]} radius={[4, 4, 0, 0]} maxBarSize={22} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </div>
+          <CardHeader title="Pendapatan harian" subtitle={`Peta kendali pendapatan per hari · ${formatMonth(new Date())}`} />
+          {orders.some(isDone) ? (
+            <DailyIncomeChart orders={orders} />
+          ) : (
+            <div className="px-2 pb-6 pt-4">
+              <EmptyState title="Belum ada pendapatan" description="Grafik terisi otomatis saat order ditandai Sudah Selesai." />
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -272,7 +253,7 @@ export default function Beranda() {
                     warn={warn}
                     right={
                       tab === 'done' ? (
-                        <Badge tone="green">{formatDate(o.completed_at, 'd MMM')}</Badge>
+                        <Badge tone="green">{formatDate(doneDateOf(o), 'd MMM')}</Badge>
                       ) : tab === 'progress' ? (
                         <DeadlineBadge order={o} warnDays={warn} />
                       ) : (

@@ -2,7 +2,7 @@
 // Perhitungan laporan (murni, tanpa efek samping) — dipakai Beranda,
 // Dashboard, dan Data Analyst. Semua input adalah array baris Supabase.
 // =====================================================================
-import { addMonths, eachDayOfInterval, endOfMonth, startOfMonth, format } from 'date-fns'
+import { addDays, addMonths, eachDayOfInterval, endOfMonth, startOfMonth, format } from 'date-fns'
 import { id as localeId } from 'date-fns/locale'
 import { daysUntil, monthKey, dateKey, toDate, normalizePhone, titleCase } from './format'
 import { ACTIVE_STATUSES } from './constants'
@@ -11,9 +11,15 @@ export const isDone = (o) => o.status === 'selesai'
 export const isActive = (o) => ACTIVE_STATUSES.includes(o.status)
 export const sumPrice = (list) => list.reduce((s, o) => s + (Number(o.price) || 0), 0)
 
-/** Pendapatan diakui saat order selesai (completed_at). */
+/**
+ * Tanggal selesai yang diakui untuk laporan: done_date (bisa diatur pengguna, mis. untuk order lama),
+ * kalau kosong pakai tanggal status diubah menjadi Sudah Selesai (completed_at).
+ */
+export const doneDateOf = (o) => (o.done_date ? o.done_date : o.completed_at ? dateKey(o.completed_at) : null)
+
+/** Pendapatan diakui pada tanggal selesai (doneDateOf). */
 export const completedIn = (orders, period) =>
-  orders.filter((o) => isDone(o) && o.completed_at && (period === 'all' || monthKey(o.completed_at) === period))
+  orders.filter((o) => isDone(o) && doneDateOf(o) && (period === 'all' || doneDateOf(o).slice(0, 7) === period))
 
 /** Tanggal transaksi order (kolom order_date); fallback ke tanggal dibuat untuk data lama. */
 export const orderDateOf = (o) => o.order_date || dateKey(o.created_at)
@@ -23,7 +29,7 @@ export const orderTimeKey = (o) => `${orderDateOf(o)}|${o.created_at}`
 export const createdIn = (orders, period) =>
   orders.filter((o) => period === 'all' || orderDateOf(o).slice(0, 7) === period)
 
-export const completedOn = (orders, day) => orders.filter((o) => isDone(o) && o.completed_at && dateKey(o.completed_at) === day)
+export const completedOn = (orders, day) => orders.filter((o) => isDone(o) && doneDateOf(o) === day)
 export const createdOn = (orders, day) => orders.filter((o) => orderDateOf(o) === day)
 
 export function deadlineState(order, warnDays = 3) {
@@ -164,6 +170,76 @@ export function dailySeries(orders, period = monthKey()) {
       const done = completedOn(orders, key)
       return { key, label: format(d, 'd'), income: sumPrice(done), completed: done.length, incoming: createdOn(orders, key).length }
     })
+}
+
+/**
+ * Peta kendali I-MR (Individuals – Moving Range) untuk pendapatan harian.
+ *
+ * Data dasar (baseline) = pendapatan per hari selama `window` hari LENGKAP terakhir (tidak termasuk
+ * hari ini yang masih berjalan), dimulai paling awal dari hari pertama ada data order.
+ *   GT  = rata-rata x̄
+ *   MR̄  = rata-rata |x_i − x_(i−1)|
+ *   σ̂   = MR̄ / d2, d2 = 1,128 (n = 2)
+ *   BKA = x̄ + 3σ̂ ;  BKB = max(0, x̄ − 3σ̂)
+ * Batas direvisi: hari yang keluar batas dikeluarkan dari data dasar lalu batas dihitung ulang,
+ * supaya satu-dua hari ekstrem tidak melebarkan batas dan menyembunyikan hari ekstrem lain.
+ * Nilai di atas BKA = jauh lebih tinggi dari biasanya, di bawah BKB = jauh lebih rendah.
+ */
+export function controlLimits(orders, { today = dateKey(), window = 30, minPoints = 7 } = {}) {
+  const firstDay = orders.reduce((min, o) => {
+    const d = [orderDateOf(o), doneDateOf(o)].filter(Boolean).sort()[0]
+    return d && (!min || d < min) ? d : min
+  }, null)
+  if (!firstDay) return { ok: false, reason: 'Belum ada data order.' }
+  const end = addDays(toDate(today), -1)
+  let start = addDays(end, -(window - 1))
+  if (toDate(firstDay) > start) start = toDate(firstDay)
+  if (start > end) return { ok: false, reason: 'Butuh minimal 1 hari penuh data sebelum hari ini.' }
+  const days = eachDayOfInterval({ start, end })
+  const values = days.map((d) => sumPrice(completedOn(orders, dateKey(d))))
+  const n = values.length
+  if (n < minPoints) return { ok: false, n, reason: `Batas kendali butuh minimal ${minPoints} hari data (baru ${n} hari).` }
+
+  // Batas kendali revisi (praktik SPC Fase I): titik di luar batas dianggap punya penyebab khusus,
+  // dikeluarkan dari data dasar, lalu batas dihitung ulang — maksimal 5 putaran, sisa data ≥ minPoints.
+  const stats = (xs) => {
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length
+    const mrs = xs.slice(1).map((v, i) => Math.abs(v - xs[i]))
+    const mrBar = mrs.reduce((a, b) => a + b, 0) / mrs.length
+    const sigma = mrBar / 1.128
+    return { mean, mrBar, sigma, ucl: mean + 3 * sigma, rawLcl: mean - 3 * sigma }
+  }
+  let kept = values
+  let st = stats(kept)
+  for (let round = 0; round < 5 && st.sigma > 0; round++) {
+    const next = kept.filter((v) => v <= st.ucl && v >= st.rawLcl)
+    if (next.length === kept.length || next.length < minPoints) break
+    kept = next
+    st = stats(kept)
+  }
+  if (!(st.sigma > 0)) return { ok: false, n, mean: st.mean, reason: 'Pendapatan harian belum bervariasi, batas kendali belum bisa dihitung.' }
+  return {
+    ok: true,
+    n,
+    used: kept.length,
+    excluded: n - kept.length,
+    mean: st.mean,
+    mrBar: st.mrBar,
+    sigma: st.sigma,
+    ucl: st.ucl,
+    lcl: Math.max(0, st.rawLcl),
+    lclClipped: st.rawLcl <= 0,
+    from: dateKey(start),
+    to: dateKey(end),
+  }
+}
+
+/** Zona tiap titik terhadap batas kendali: 'above' | 'below' | 'within'. */
+export function controlZone(value, limits) {
+  if (!limits?.ok) return 'within'
+  if (value > limits.ucl) return 'above'
+  if (!limits.lclClipped && value < limits.lcl) return 'below'
+  return 'within'
 }
 
 /** Apakah order selesai masih boleh dipulihkan ke On Progress. */

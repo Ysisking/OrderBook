@@ -8,10 +8,15 @@ const DataContext = createContext(null)
 
 const sortOrders = (list) => [...list].sort((a, b) => orderTimeKey(b).localeCompare(orderTimeKey(a)))
 
-// Kolom order_date ditambahkan belakangan (supabase/migrations/2026-11-25_order_date.sql).
-// Bila belum dijalankan di database, simpan tanpa kolom itu supaya aplikasi tetap jalan.
-const missingOrderDate = (error) => /order_date/.test(error?.message || '') && ['PGRST204', '42703'].includes(error?.code)
-let warnedOrderDate = false
+// Kolom yang ditambahkan belakangan lewat migrasi (supabase/migrations/). Bila migrasinya belum
+// dijalankan di database, order tetap disimpan tanpa kolom itu supaya aplikasi tetap jalan.
+const LATE_COLUMNS = {
+  order_date: { title: 'Tanggal transaksi belum tersimpan', file: '2026-11-25_order_date.sql' },
+  done_date: { title: 'Tanggal selesai belum tersimpan', file: '2026-12-18_done_date.sql' },
+}
+const missingColumn = (error) =>
+  ['PGRST204', '42703'].includes(error?.code) ? Object.keys(LATE_COLUMNS).find((c) => (error?.message || '').includes(c)) : undefined
+const warned = new Set()
 
 export function DataProvider({ children }) {
   const { user } = useAuth()
@@ -48,13 +53,18 @@ export function DataProvider({ children }) {
   // ---------- Orders ----------
   const saveOrder = useCallback(async (values, id) => {
     const send = (v) => (id ? supabase.from('orders').update(v).eq('id', id) : supabase.from('orders').insert(v)).select().single()
-    let { data, error } = await send(values)
-    if (error && 'order_date' in values && missingOrderDate(error)) {
-      const { order_date, ...rest } = values // eslint-disable-line no-unused-vars
-      ;({ data, error } = await send(rest))
-      if (!error && !warnedOrderDate) {
-        warnedOrderDate = true
-        toast.warning('Tanggal transaksi belum tersimpan', { description: 'Kolom order_date belum ada di database. Jalankan SQL migrasi di Supabase → SQL Editor.' })
+    let body = values
+    let { data, error } = await send(body)
+    // Ulangi tanpa kolom yang belum ada (maks. sekali per kolom)
+    for (let i = 0; error && i < Object.keys(LATE_COLUMNS).length; i++) {
+      const col = missingColumn(error)
+      if (!col || !(col in body)) break
+      const { [col]: _drop, ...rest } = body // eslint-disable-line no-unused-vars
+      body = rest
+      ;({ data, error } = await send(body))
+      if (!warned.has(col)) {
+        warned.add(col)
+        toast.warning(LATE_COLUMNS[col].title, { description: `Kolom ${col} belum ada di database. Jalankan supabase/migrations/${LATE_COLUMNS[col].file} di Supabase → SQL Editor.` })
       }
     }
     if (error) throw error

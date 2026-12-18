@@ -7,8 +7,8 @@ import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/context/DataContext'
 import { useUI } from '@/context/UIContext'
 import { ORDER_STATUSES } from '@/lib/constants'
-import { orderDateOf } from '@/lib/analytics'
-import { formatDate, formatDateTime, formatRupiah, normalizePhone, prettyPhone, waLink } from '@/lib/format'
+import { doneDateOf, orderDateOf } from '@/lib/analytics'
+import { dateKey, formatDate, formatDateTime, formatRupiah, normalizePhone, prettyPhone, waLink } from '@/lib/format'
 
 function Row({ label, children }) {
   return (
@@ -127,7 +127,14 @@ export default function OrderDetail() {
           </Row>
           <Row label={L.region}>{o.region || '—'}</Row>
           <Row label="Dicatat">{formatDateTime(o.created_at)}</Row>
-          {o.completed_at && <Row label="Selesai">{formatDateTime(o.completed_at)}</Row>}
+          {o.completed_at && (
+            <Row label="Selesai">
+              {formatDate(doneDateOf(o), 'EEEE, d MMM yyyy')}
+              {o.done_date && o.done_date !== dateKey(o.completed_at) && (
+                <span className="faint block text-xs">ditandai selesai {formatDateTime(o.completed_at)}</span>
+              )}
+            </Row>
+          )}
           {o.restored_count > 0 && <Row label="Dipulihkan">{o.restored_count}× dari Riwayat</Row>}
         </dl>
 

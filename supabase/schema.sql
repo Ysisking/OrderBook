@@ -338,3 +338,24 @@ alter table public.orders
   alter column order_date set default ((now() at time zone 'Asia/Jakarta')::date),
   alter column order_date set not null;
 create index if not exists orders_user_order_date_idx on public.orders (user_id, order_date desc);
+
+-- ---------------------------------------------------------------------
+-- Tanggal selesai untuk laporan (ditambahkan 2026-12-18) — lihat supabase/migrations/2026-12-18_done_date.sql
+-- ---------------------------------------------------------------------
+alter table public.orders add column if not exists done_date date;
+create or replace function public.orders_done_date_guard()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if new.status <> 'selesai' then
+    new.done_date := null;
+  elsif new.done_date is not null
+        and new.done_date > (now() at time zone 'Asia/Jakarta')::date then
+    raise exception 'DONE_DATE_FUTURE: tanggal selesai tidak boleh setelah hari ini'
+      using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+drop trigger if exists orders_zz_done_date on public.orders;
+create trigger orders_zz_done_date before insert or update on public.orders
+  for each row execute function public.orders_done_date_guard();
+create index if not exists orders_user_done_date_idx on public.orders (user_id, done_date desc) where done_date is not null;
